@@ -1,0 +1,79 @@
+/*
+ * cursor-fx shadow effect.
+ *
+ * Renders a soft drop shadow from the cursor bitmap: it blurs the cursor's
+ * alpha channel with a 3x3 gaussian kernel and outputs a solid (shadow_color)
+ * fill whose alpha is the blurred coverage scaled by `opacity`. The spread of
+ * the blur is controlled by `texel` (1/size scaled by a softness factor).
+ */
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 texel;        // softness / cursor_size
+uniform float opacity;       // overall shadow strength (0..1)
+uniform float4 shadow_color; // rgb of the shadow (usually black)
+uniform float2 zoom_center;  // normalized center of the digital zoom (0..1)
+uniform float zoom_amount;   // zoom factor (1 = none)
+
+sampler_state shadowSampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv = v_in.uv;
+	return v_out;
+}
+
+float4 PSShadow(VertData v_in) : TARGET
+{
+	// 3x3 gaussian (1 2 1 / 2 4 2 / 1 2 1) / 16, applied to the alpha channel.
+	float a = image.Sample(shadowSampler, v_in.uv).a * 0.25;
+
+	a += image.Sample(shadowSampler, v_in.uv + float2(texel.x, 0.0)).a * 0.125;
+	a += image.Sample(shadowSampler, v_in.uv + float2(-texel.x, 0.0)).a * 0.125;
+	a += image.Sample(shadowSampler, v_in.uv + float2(0.0, texel.y)).a * 0.125;
+	a += image.Sample(shadowSampler, v_in.uv + float2(0.0, -texel.y)).a * 0.125;
+
+	a += image.Sample(shadowSampler, v_in.uv + float2(texel.x, texel.y)).a * 0.0625;
+	a += image.Sample(shadowSampler, v_in.uv + float2(-texel.x, texel.y)).a * 0.0625;
+	a += image.Sample(shadowSampler, v_in.uv + float2(texel.x, -texel.y)).a * 0.0625;
+	a += image.Sample(shadowSampler, v_in.uv + float2(-texel.x, -texel.y)).a * 0.0625;
+
+	return float4(shadow_color.rgb, a * opacity);
+}
+
+technique Shadow
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader = PSShadow(v_in);
+	}
+}
+
+/* Digital zoom that magnifies the captured image around zoom_center. The
+ * visible region is 1/zoom_amount wide, centered on zoom_center. */
+float4 PSMagnify(VertData v_in) : TARGET
+{
+	float2 uv = zoom_center + (v_in.uv - 0.5) / zoom_amount;
+	return image.Sample(shadowSampler, uv);
+}
+
+technique Magnify
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader = PSMagnify(v_in);
+	}
+}
